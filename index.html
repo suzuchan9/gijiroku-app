@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="議事録アプリ" />
+  <title>🎙️ 議事録アプリ</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- React 18 -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <!-- Babel standalone (JSX transpile) -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    /* ========= Reset / iOS basics ========= */
+    *, *::before, *::after {
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+    html, body {
+      height: 100%;
+      margin: 0; padding: 0;
+      background: #f0f4f8;
+      font-family: -apple-system, 'Hiragino Sans', 'Yu Gothic UI', sans-serif;
+      overscroll-behavior: none;
+      -webkit-overflow-scrolling: touch;
+    }
+    #root {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+    /* Prevent iOS auto-zoom on inputs */
+    input, textarea, select {
+      font-size: 16px !important;
+      -webkit-appearance: none;
+    }
+    textarea { resize: none; }
+
+    /* ========= Animations ========= */
+    @keyframes pulse-ring {
+      0%   { transform: scale(1);   opacity: 0.7; }
+      100% { transform: scale(1.8); opacity: 0;   }
+    }
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0; }
+    }
+    @keyframes slide-up {
+      from { transform: translateY(16px); opacity: 0; }
+      to   { transform: translateY(0);    opacity: 1; }
+    }
+    @keyframes fade-in {
+      from { opacity: 0; }
+      to   { opacity: 1; }
+    }
+    .pulse-ring  { animation: pulse-ring 1.4s ease-out infinite; }
+    .blink       { animation: blink 1s step-end infinite; }
+    .slide-up    { animation: slide-up 0.3s ease-out both; }
+    .fade-in     { animation: fade-in 0.25s ease both; }
+
+    /* ========= Scrollable area ========= */
+    .scroll-area {
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      flex: 1;
+      min-height: 0;
+    }
+
+    /* ========= Safe areas ========= */
+    .pt-safe { padding-top: env(safe-area-inset-top, 12px); }
+    .pb-safe { padding-bottom: env(safe-area-inset-bottom, 16px); }
+
+    /* ========= Print styles ========= */
+    @media print {
+      #app-ui   { display: none !important; }
+      #print-doc { display: block !important; }
+    }
+    #print-doc {
+      display: none;
+      font-family: 'Hiragino Mincho ProN', 'MS PMincho', Georgia, serif;
+      color: #111;
+      padding: 18mm 20mm;
+      font-size: 10pt;
+      line-height: 1.7;
+    }
+    #print-doc .doc-title {
+      font-size: 18pt;
+      font-weight: bold;
+      text-align: center;
+      border-bottom: 3px double #333;
+      padding-bottom: 6mm;
+      margin-bottom: 6mm;
+    }
+    #print-doc .meta-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 7mm;
+    }
+    #print-doc .meta-table td {
+      border: 1px solid #555;
+      padding: 2mm 4mm;
+      vertical-align: top;
+    }
+    #print-doc .meta-table td.lbl {
+      background: #f0f0f0;
+      font-weight: bold;
+      width: 22%;
+    }
+    #print-doc .section { margin-bottom: 6mm; page-break-inside: avoid; }
+    #print-doc .section-title {
+      font-weight: bold;
+      font-size: 11pt;
+      border-left: 4px solid #444;
+      padding-left: 4mm;
+      margin-bottom: 2mm;
+    }
+    #print-doc .section-body {
+      padding-left: 8mm;
+      white-space: pre-wrap;
+    }
+    #print-doc .doc-footer {
+      margin-top: 14mm;
+      border-top: 1px solid #aaa;
+      padding-top: 3mm;
+      font-size: 8pt;
+      color: #666;
+      text-align: right;
+    }
+
+    /* ========= Card ========= */
+    .card {
+      background: #fff;
+      border-radius: 18px;
+      box-shadow: 0 1px 6px rgba(0,0,0,0.08);
+      padding: 16px;
+    }
+  </style>
+</head>
+<body>
+
+<!-- ===== Print Document Template ===== -->
+<div id="print-doc">
+  <div class="doc-title" id="pd-title">議事録</div>
+  <table class="meta-table">
+    <tr>
+      <td class="lbl">日時</td><td id="pd-datetime"></td>
+      <td class="lbl">場所</td><td id="pd-location"></td>
+    </tr>
+    <tr>
+      <td class="lbl">出席者</td><td colspan="3" id="pd-attendees"></td>
+    </tr>
+  </table>
+  <div class="section"><div class="section-title">■ 議題</div><div class="section-body" id="pd-agenda"></div></div>
+  <div class="section"><div class="section-title">■ 議事内容</div><div class="section-body" id="pd-discussion"></div></div>
+  <div class="section"><div class="section-title">■ 決定事項</div><div class="section-body" id="pd-decisions"></div></div>
+  <div class="section"><div class="section-title">■ アクションアイテム</div><div class="section-body" id="pd-actions"></div></div>
+  <div class="section"><div class="section-title">■ 次回会議</div><div class="section-body" id="pd-next"></div></div>
+  <div class="section"><div class="section-title">■ 備考</div><div class="section-body" id="pd-note"></div></div>
+  <div class="doc-footer">作成日時：<span id="pd-created"></span></div>
+</div>
+
+<!-- ===== App UI ===== -->
+<div id="app-ui" style="height:100%; display:flex; flex-direction:column;">
+  <div id="root"></div>
+</div>
+
+<!-- ===== React App ===== -->
+<script type="text/babel">
+const { useState, useRef, useEffect, useCallback, useMemo } = React;
+
+/* ─────────────────────────────────────────
+   Utility helpers
+───────────────────────────────────────── */
+const pad = n => String(n).padStart(2, '0');
+const fmtSec = s => `${pad(Math.floor(s/60))}:${pad(s%60)}`;
+const jpDate = () => new Date().toLocaleDateString('ja-JP', {year:'numeric',month:'2-digit',day:'2-digit'});
+const jpTime = () => new Date().toLocaleTimeString('ja-JP', {hour:'2-digit',minute:'2-digit'});
+
+const FIELD_DEFS = [
+  { key:'title',      label:'会議名',           type:'input',    required:true,  ph:'例：プロジェクト定例会議' },
+  { key:'date',       label:'日付',             type:'input',    required:true,  ph:jpDate() },
+  { key:'time',       label:'時間',             type:'input',    required:false, ph:'例：10:00〜11:30' },
+  { key:'location',   label:'場所',             type:'input',    required:false, ph:'例：会議室A／Zoom' },
+  { key:'attendees',  label:'出席者',           type:'textarea', required:true,  rows:2, ph:'例：田中部長、鈴木、山田（計3名）' },
+  { key:'agenda',     label:'議題',             type:'textarea', required:true,  rows:3, ph:'例：1. 先月の進捗\n2. 来月の計画' },
+  { key:'discussion', label:'議事内容',         type:'textarea', required:true,  rows:6, ph:'録音から自動入力するか、直接記入' },
+  { key:'decisions',  label:'決定事項',         type:'textarea', required:false, rows:3, ph:'例：・スケジュールを1週間延長' },
+  { key:'actionItems',label:'アクションアイテム',type:'textarea', required:false, rows:3, ph:'例：田中：資料作成（3/20まで）' },
+  { key:'nextMeeting',label:'次回会議',         type:'input',    required:false, ph:'例：4月10日（木）15:00〜' },
+  { key:'note',       label:'備考',             type:'textarea', required:false, rows:2, ph:'特記事項があれば記入' },
+];
+
+const STEPS = ['録音','文字起こし','議事録','確認・修正','PDF作成'];
+
+/* ─────────────────────────────────────────
+   StepBar
+───────────────────────────────────────── */
+function StepBar({ step }) {
+  return (
+    <div className="flex items-center px-1">
+      {STEPS.map((name, i) => (
+        <React.Fragment key={i}>
+          <div className="flex flex-col items-center shrink-0">
+            <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all duration-300 ${
+              i < step  ? 'bg-blue-500 text-white' :
+              i === step? 'bg-blue-600 text-white ring-2 ring-blue-200 scale-110' :
+                          'bg-gray-200 text-gray-400'
+            }`}>
+              {i < step ? '✓' : i+1}
+            </div>
+            <span className={`text-[9px] mt-0.5 whitespace-nowrap ${i===step?'text-blue-600 font-semibold':'text-gray-400'}`}>
+              {name}
+            </span>
+          </div>
+          {i < STEPS.length-1 && (
+            <div className={`flex-1 h-0.5 mx-0.5 mb-3 rounded-full transition-all duration-300 ${i<step?'bg-blue-400':'bg-gray-200'}`} />
+          )}
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────
+   STEP 0 — Recording
+───────────────────────────────────────── */
+function StepRecording({ transcript, setTranscript, onNext }) {
+  const [recording, setRecording] = useState(false);
+  const [paused,    setPaused]    = useState(false);
+  const [time,      setTime]      = useState(0);
+  const [interim,   setInterim]   = useState('');
+  const [supported, setSupported] = useState(null); // null = unknown
+  const [denied,    setDenied]    = useState(false);
+
+  const recRef    = useRef(null);
+  const timerRef  = useRef(null);
+  const activeRef = useRef(false);
+  const transcriptRef = useRef(transcript);
+
+  useEffect(() => { transcriptRef.current = transcript; }, [transcript]);
+
+  // Init SpeechRecognition
+  useEffect(() => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    setSupported(!!SR);
+    if (!SR) return;
+
+    const r = new SR();
+    r.continuous      = true;
+    r.interimResults  = true;
+    r.lang            = 'ja-JP';
+    r.maxAlternatives = 1;
+
+    r.onresult = (e) => {
+      let fin = '', intr = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) fin += e.results[i][0].transcript;
+        else                       intr += e.results[i][0].transcript;
+      }
+      if (fin) setTranscript(p => p + fin);
+      setInterim(intr);
+    };
+
+    r.onerror = (e) => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') setDenied(true);
+    };
+
+    r.onend = () => {
+      if (activeRef.current) {
+        setTimeout(() => { if (activeRef.current) { try { r.start(); } catch(_){} } }, 250);
+      }
+    };
+
+    recRef.current = r;
+    return () => {
+      activeRef.current = false;
+      try { r.abort(); } catch(_) {}
+    };
+  }, []);
+
+  const startRec = () => {
+    setRecording(true); setPaused(false);
+    activeRef.current = true;
+    try { recRef.current?.start(); } catch(_) {}
+    timerRef.current = setInterval(() => setTime(t => t+1), 1000);
+  };
+
+  const stopRec = (keepTime=false) => {
+    setRecording(false); setPaused(false); setInterim('');
+    activeRef.current = false;
+    try { recRef.current?.stop(); } catch(_) {}
+    clearInterval(timerRef.current);
+    if (!keepTime) { /* keep */ }
+  };
+
+  const togglePause = () => {
+    if (paused) {
+      setPaused(false);
+      activeRef.current = true;
+      try { recRef.current?.start(); } catch(_) {}
+      timerRef.current = setInterval(() => setTime(t => t+1), 1000);
+    } else {
+      setPaused(true);
+      activeRef.current = false;
+      try { recRef.current?.stop(); } catch(_) {}
+      clearInterval(timerRef.current);
+    }
+  };
+
+  const resetAll = () => {
+    stopRec();
+    setTime(0);
+    setTranscript('');
+  };
+
+  const liveText = transcript + (interim ? interim : '');
+  const done = !recording && time > 0;
+
+  return (
+    <div className="flex flex-col gap-3 h-full">
+
+      {/* Timer card */}
+      <div className="card text-center py-5">
+        <div className={`text-5xl font-mono font-bold tracking-wider ${recording && !paused ? 'text-red-500' : 'text-gray-700'}`}>
+          {fmtSec(time)}
+        </div>
+        <div className="flex items-center justify-center gap-2 mt-2 h-5">
+          {recording && !paused && (
+            <><span className="w-2 h-2 rounded-full bg-red-500 blink" /><span className="text-red-500 text-sm font-medium">録音中</span></>
+          )}
+          {paused && <span className="text-amber-500 text-sm font-medium">⏸ 一時停止</span>}
+          {!recording && time===0 && <span className="text-gray-400 text-sm">録音待機中</span>}
+          {done && <span className="text-emerald-500 text-sm font-medium">✓ 録音完了</span>}
+        </div>
+      </div>
+
+      {/* Mic button card */}
+      <div className="card flex flex-col items-center py-6 gap-4">
+        {/* Main button */}
+        <div className="relative">
+          {recording && !paused && (
+            <div className="absolute inset-0 rounded-full bg-red-300 pulse-ring" />
+          )}
+          <button
+            onClick={recording ? () => stopRec() : startRec}
+            className={`relative w-24 h-24 rounded-full text-4xl flex items-center justify-center shadow-lg active:scale-95 transition-transform duration-100 ${
+              recording ? 'bg-red-500' : 'bg-blue-500'
+            }`}
+            style={{color:'#fff'}}
+          >
+            {recording ? '⏹' : '🎙️'}
+          </button>
+        </div>
+        <p className="text-sm text-gray-500">
+          {recording ? 'タップして録音を停止' : time>0 ? 'タップして録音を再開' : 'タップして録音開始'}
+        </p>
+
+        {/* Sub controls */}
+        {recording && (
+          <button onClick={togglePause}
+            className="px-6 py-2.5 bg-amber-100 text-amber-700 rounded-2xl text-sm font-semibold active:bg-amber-200">
+            {paused ? '▶ 再開' : '⏸ 一時停止'}
+          </button>
+        )}
+        {done && !recording && (
+          <button onClick={resetAll}
+            className="px-6 py-2.5 bg-gray-100 text-gray-600 rounded-2xl text-sm font-medium active:bg-gray-200">
+            🔄 やり直す
+          </button>
+        )}
+
+        {/* Warnings */}
+        {supported === false && (
+          <div className="w-full p-3 bg-amber-50 rounded-xl text-sm text-amber-700 text-center">
+            ⚠️ ブラウザが音声認識に対応していません。<br/>
+            <span className="font-semibold">iOS Safari</span> または <span className="font-semibold">Chrome</span> をお使いください。
+          </div>
+        )}
+        {denied && (
+          <div className="w-full p-3 bg-red-50 rounded-xl text-sm text-red-700 text-center">
+            🚫 マイクへのアクセスが拒否されました。<br/>
+            設定 → Safari → マイク をオンにしてください。
+          </div>
+        )}
+      </div>
+
+      {/* Live transcript */}
+      <div className="card flex-1 flex flex-col min-h-0">
+        <div className="flex items-center justify-between mb-2 shrink-0">
+          <span className="text-xs font-semibold text-gray-400 uppercase tracking-wide">📝 リアルタイム文字起こし</span>
+          {liveText && (
+            <span className="text-xs text-gray-400">{transcript.length}文字</span>
+          )}
+        </div>
+        <div className="scroll-area">
+          {liveText ? (
+            <p className="text-sm text-gray-700 leading-relaxed">
+              {transcript}
+              {interim && <span className="text-gray-400 italic">{interim}</span>}
+            </p>
+          ) : (
+            <p className="text-sm text-gray-300 text-center mt-4">録音すると自動でテキスト化されます</p>
+          )}
+        </div>
+      </div>
+
+      {/* Next */}
+      <button onClick={onNext}
+        className="w-full py-4 bg-blue-500 text-white rounded-2xl font-bold text-base shadow-md active:bg-blue-600 shrink-0">
+        次へ：文字起こし確認 →
+      </button>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────
+   STEP 1 — Transcription edit
+───────────────────────────────────────── */
+function StepTranscription({ transcript, setTranscript, onPrev, onNext }) {
+  const [copied, setCopied] = useState(false);
+
+  const doCopy = () => {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(transcript).then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      });
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3 h-full">
+      <div className="card shrink-0">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-gray-700">📝 文字起こし</h2>
+          <span className="text-xs text-gray-400">{transcript.length} 文字</span>
+        </div>
+        <p className="text-xs text-gray-500 mt-1">内容を確認・編集してください</p>
+      </div>
+
+      <div className="card flex-1 flex flex-col min-h-0">
+        <textarea
+          value={transcript}
+          onChange={e => setTranscript(e.target.value)}
+          placeholder={"ここに文字起こし内容が表示されます。\n直接入力・編集もできます。"}
+          className="flex-1 text-sm text-gray-700 leading-relaxed outline-none w-full placeholder-gray-300 scroll-area"
+          style={{ minHeight: 180 }}
+        />
+      </div>
+
+      <div className="flex gap-2 shrink-0">
+        <button onClick={() => { if(window.confirm('全ての文字起こしをクリアしますか？')) setTranscript(''); }}
+          className="flex-1 py-3 bg-gray-100 text-gray-600 rounded-2xl text-sm font-medium active:bg-gray-200">
+          🗑️ クリア
+        </button>
+        <button onClick={doCopy}
+          className={`flex-1 py-3 rounded-2xl text-sm font-medium transition-colors ${copied ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-50 text-blue-600 active:bg-blue-100'}`}>
+          {copied ? '✓ コピー済み' : '📋 コピー'}
+        </button>
+      </div>
+
+      <div className="flex gap-3 shrink-0">
+        <button onClick={onPrev}
+          className="px-6 py-3.5 bg-gray-100 text-gray-600 rounded-2xl font-medium active:bg-gray-200">
+          ← 戻る
+        </button>
+        <button onClick={onNext}
+          className="flex-1 py-3.5 bg-blue-500 text-white rounded-2xl font-bold active:bg-blue-600">
+          次へ：議事録作成 →
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────
+   STEP 2 — Minutes form
+───────────────────────────────────────── */
+function StepMinutes({ transcript, minutes, setMinutes, onPrev, onNext }) {
+  const set = (key, val) => setMinutes(m => ({ ...m, [key]: val }));
+
+  const autoFill = () => {
+    if (!transcript) { alert('録音・文字起こしがありません。'); return; }
+    set('discussion', minutes.discussion ? minutes.discussion + '\n\n' + transcript : transcript);
+  };
+
+  const clearAll = () => {
+    if (window.confirm('全ての入力をリセットしますか？')) {
+      setMinutes({ title:'', date:jpDate(), time:jpTime(), location:'',
+                   attendees:'', agenda:'', discussion:'',
+                   decisions:'', actionItems:'', nextMeeting:'', note:'' });
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3 h-full">
+      <div className="card shrink-0">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-gray-700">📋 議事録入力</h2>
+          <div className="flex gap-2">
+            {transcript && (
+              <button onClick={autoFill}
+                className="px-3 py-1.5 bg-blue-50 text-blue-600 rounded-xl text-xs font-semibold active:bg-blue-100">
+                🎙️ 録音から自動入力
+              </button>
+            )}
+            <button onClick={clearAll}
+              className="px-3 py-1.5 bg-gray-100 text-gray-500 rounded-xl text-xs active:bg-gray-200">
+              リセット
+            </button>
+          </div>
+        </div>
+        <p className="text-xs text-gray-500 mt-1">必須項目（<span className="text-red-400">*</span>）を入力してください</p>
+      </div>
+
+      <div className="card scroll-area flex-1">
+        <div className="space-y-4 pb-2">
+          {FIELD_DEFS.map(f => (
+            <div key={f.key}>
+              <label className="block text-xs font-semibold text-gray-500 mb-1">
+                {f.label}
+                {f.required && <span className="text-red-400 ml-1">*</span>}
+              </label>
+              {f.type === 'input' ? (
+                <input type="text" value={minutes[f.key]} onChange={e => set(f.key, e.target.value)}
+                  placeholder={f.ph}
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm text-gray-700 bg-gray-50 focus:outline-none focus:border-blue-400 focus:bg-white transition-colors" />
+              ) : (
+                <textarea value={minutes[f.key]} onChange={e => set(f.key, e.target.value)}
+                  placeholder={f.ph} rows={f.rows || 3}
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm text-gray-700 bg-gray-50 focus:outline-none focus:border-blue-400 focus:bg-white transition-colors leading-relaxed" />
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex gap-3 shrink-0">
+        <button onClick={onPrev}
+          className="px-6 py-3.5 bg-gray-100 text-gray-600 rounded-2xl font-medium active:bg-gray-200">
+          ← 戻る
+        </button>
+        <button onClick={onNext}
+          className="flex-1 py-3.5 bg-blue-500 text-white rounded-2xl font-bold active:bg-blue-600">
+          次へ：確認・修正 →
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────
+   STEP 3 — Review & corrections
+───────────────────────────────────────── */
+function StepReview({ minutes, setMinutes, onPrev, onNext }) {
+  const [editing, setEditing] = useState(null);
+
+  const set = (key, val) => setMinutes(m => ({ ...m, [key]: val }));
+
+  const issues   = FIELD_DEFS.filter(f => f.required  && !minutes[f.key]?.trim());
+  const warnings = FIELD_DEFS.filter(f => !f.required && !minutes[f.key]?.trim());
+  const filled   = FIELD_DEFS.filter(f => minutes[f.key]?.trim()).length;
+  const pct      = Math.round((filled / FIELD_DEFS.length) * 100);
+
+  const editField = FIELD_DEFS.find(f => f.key === editing);
+
+  return (
+    <div className="flex flex-col gap-3 h-full">
+
+      {/* Summary */}
+      <div className="card shrink-0">
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="text-base font-bold text-gray-700">✅ 確認・修正</h2>
+          <span className={`text-sm font-bold ${pct===100?'text-emerald-500':pct>=60?'text-amber-500':'text-red-500'}`}>{pct}% 完了</span>
+        </div>
+        <div className="w-full bg-gray-100 rounded-full h-2 mb-3">
+          <div className={`h-2 rounded-full transition-all duration-500 ${pct===100?'bg-emerald-400':pct>=60?'bg-amber-400':'bg-red-400'}`}
+            style={{width:`${pct}%`}} />
+        </div>
+
+        {issues.length === 0 && warnings.length === 0 ? (
+          <div className="p-2.5 bg-emerald-50 rounded-xl text-sm text-emerald-700 text-center">
+            🎉 全ての項目が入力されています！
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {issues.length > 0 && (
+              <div className="p-2.5 bg-red-50 rounded-xl">
+                <p className="text-xs font-semibold text-red-600 mb-1.5">⚠️ 必須項目（未入力）— タップすて入力</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {issues.map(f => (
+                    <button key={f.key} onClick={() => setEditing(f.key)}
+                      className="px-2.5 py-1 bg-red-100 text-red-600 rounded-lg text-xs font-medium active:bg-red-200">
+                      {f.label} ✏️
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {warnings.length > 0 && (
+              <div className="p-2.5 bg-amber-50 rounded-xl">
+                <p className="text-xs font-semibold text-amber-600 mb-1.5">ℹ️ 任意項目（未入力）— タップして入力</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {warnings.map(f => (
+                    <button key={f.key} onClick={() => setEditing(f.key)}
+                      className="px-2.5 py-1 bg-amber-100 text-amber-700 rounded-lg text-xs font-medium active:bg-amber-200">
+                      {f.label} ✏️
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Inline editor */}
+      {editing && editField && (
+        <div className="card shrink-0 slide-up border-2 border-blue-300">
+          <p className="text-xs font-semibold text-blue-600 mb-2">✏️ {editField.label} を編集中</p>
+          {editField.type === 'input' ? (
+            <input type="text" value={minutes[editing]} onChange={e => set(editing, e.target.value)}
+              autoFocus placeholder={editField.ph}
+              className="w-full border border-blue-200 rounded-xl px-3 py-2.5 text-sm text-gray-700 focus:outline-none focus:border-blue-400" />
+          ) : (
+            <textarea value={minutes[editing]} onChange={e => set(editing, e.target.value)}
+              autoFocus placeholder={editField.ph} rows={editField.rows || 3}
+              className="w-full border border-blue-200 rounded-xl px-3 py-2.5 text-sm text-gray-700 focus:outline-none focus:border-blue-400 leading-relaxed" />
+          )}
+          <button onClick={() => setEditing(null)}
+            className="mt-2 px-5 py-2 bg-blue-500 text-white rounded-xl text-sm font-semibold active:bg-blue-600">
+            完了 ✓
+          </button>
+        </div>
+      )}
+
+      {/* Preview list */}
+      <div className="card scroll-area flex-1">
+        <p className="text-xs text-gray-400 font-semibold mb-3">プレビュー（各項目をタップすて入力できます）</p>
+        <div className="space-y-2.5">
+          {FIELD_DEFS.map(f => {
+            const empty = !minutes[f.key]?.trim();
+            return (
+              <button key={f.key} onClick={() => setEditing(f.key)}
+                className={`w-full text-left p-3 rounded-xl border transition-colors active:opacity-70 ${
+                  empty && f.required ? 'border-red-200 bg-red-50' :
+                  empty             ? 'border-gray-100 bg-gray-50' :
+                                      'border-emerald-100 bg-emerald-50'
+                }`}>
+                <div className="flex items-center justify-between mb-0.5">
+                  <span className="text-xs font-semibold text-gray-500">{f.label}{f.required && <span className="text-red-400 ml-1">*</span>}</span>
+                  <span className="text-xs">{empty && f.required ? '❌' : empty ? '—' : '✅'}</span>
+                </div>
+                <p className={`text-sm leading-snug ${empty?'text-gray-300 italic':'text-gray-700'} line-clamp-2`}>
+                  {minutes[f.key] || '（未入力）'}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="flex gap-3 shrink-0">
+        <button onClick={onPrev}
+          className="px-6 py-3.5 bg-gray-100 text-gray-600 rounded-2xl font-medium active:bg-gray-200">
+          ← 戻る
+        </button>
+        <button onClick={onNext}
+          className={`flex-1 py-3.5 rounded-2xl font-bold active:opacity-90 transition-colors ${
+            issues.length > 0 ? 'bg-amber-400 text-white' : 'bg-blue-500 text-white'
+          }`}>
+          {issues.length > 0 ? `⚠️ PDF作成へ（${issues.length}項目未入力）` : '✅ PDF作成へ →'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────
+   STEP 4 — PDF generation
+───────────────────────────────────────── */
+function StepPDF({ minutes, onPrev }) {
+  const [printed, setPrinted] = useState(false);
+
+  const preprintDoc = () => {
+    const s = id => document.getElementById(id);
+    s('pd-title').textContent        = minutes.title       || '議事録';
+    s('pd-datetime').textContent     = `${minutes.date} ${minutes.time}`.trim() || '—';
+    s('pd-location').textContent     = minutes.location    || '—';
+    s('pd-attendees').textContent    = minutes.attendees   || '—';
+    s('pd-agenda').textContent       = minutes.agenda      || '—';
+    s('pd-discussion').textContent   = minutes.discussion  || '—';
+    s('pd-decisions').textContent    = minutes.decisions   || '—';
+    s('pd-actions').textContent      = minutes.actionItems || '—';
+    s('pd-next').textContent         = minutes.nextMeeting || '—';
+    s('pd-note').textContent         = minutes.note        || '—';
+    s('pd-created').textContent      = new Date().toLocaleString('ja-JP');
+  };
+
+  const handlePrint = () => {
+    preprintDoc();
+    setTimeout(() => { window.print(); setPrinted(true); }, 120);
+  };
+
+  const sections = [
+    { key:'agenda',      label:'■ 議題' },
+    { key:'discussion',  label:'■ 議事内容' },
+    { key:'decisions',   label:'■ 決定事項' },
+    { key:'actionItems', label:'■ アクションアイテム' },
+    { key:'nextMeeting', label:'■ 次回会議' },
+    { key:'note',        label:'■ 備考' },
+  ];
+
+  return (
+    <div className="flex flex-col gap-3 h-full">
+      <div className="card shrink-0">
+        <h2 className="text-base font-bold text-gray-700">📄 最終確認・PDF作成</h2>
+        <p className="text-xs text-gray-500 mt-1">プレビューを確認して「PDFとして保存」を押してください</p>
+      </div>
+
+      {/* Document preview */}
+      <div className="card scroll-area flex-1 font-serif">
+        {/* Doc header */}
+        <div className="border-b-2 border-gray-700 pb-3 mb-4 text-center">
+          <h1 className="text-xl font-bold text-gray-800">{minutes.title || '議事録'}</h1>
+          <p className="text-xs text-gray-500 mt-1">{minutes.date} {minutes.time}</p>
+        </div>
+
+        {/* Meta grid */}
+        <table className="w-full text-xs border-collapse mb-4">
+          <tbody>
+            <tr>
+              <td className="border border-gray-200 px-2 py-1.5 bg-gray-50 font-bold text-gray-600 w-1/4">日時</td>
+              <td className="border border-gray-200 px-2 py-1.5 text-gray-700">{`${minutes.date} ${minutes.time}`.trim() || '—'}</td>
+              <td className="border border-gray-200 px-2 py-1.5 bg-gray-50 font-bold text-gray-600 w-1/4">場所</td>
+              <td className="border border-gray-200 px-2 py-1.5 text-gray-700">{minutes.location || '—'}</td>
+            </tr>
+            <tr>
+              <td className="border border-gray-200 px-2 py-1.5 bg-gray-50 font-bold text-gray-600">出席者</td>
+              <td className="border border-gray-200 px-2 py-1.5 text-gray-700" colSpan={3}>{minutes.attendees || '—'}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        {sections.map(s => (
+          <div key={s.key} className="mb-4">
+            <h2 className="text-sm font-bold text-gray-700 border-l-4 border-gray-600 pl-2 mb-1">{s.label}</h2>
+            <p className="text-sm text-gray-600 leading-relaxed pl-3 whitespace-pre-wrap">
+              {minutes[s.key] || <span className="text-gray-300 italic">（未入力）</span>}
+            </p>
+          </div>
+        ))}
+
+        <div className="border-t border-gray-200 pt-2 text-right text-xs text-gray-400">
+          作成日時：{new Date().toLocaleString('ja-JP')}
+        </div>
+      </div>
+
+      {/* Actions */}
+      <div className="card shrink-0">
+        <button onClick={handlePrint}
+          className="w-full py-4 bg-blue-500 text-white rounded-2xl font-bold text-base shadow-md active:bg-blue-600 flex items-center justify-center gap-2">
+          <span className="text-2xl">🖨️</span>
+          <span>PDFとして保存・印刷</span>
+        </button>
+
+        {printed && (
+          <div className="mt-3 p-3.5 bg-blue-50 rounded-xl text-sm text-blue-700 slide-up">
+            <p className="font-semibold mb-1">📱 iOSではPDF保存方法</p>
+            <ol className="space-y-0.5 text-xs">
+              <li>1. 印刷画面が開いたら、左下の<span className="font-semibold">「共有」ボタン</span>をタップ</li>
+              <li>2. 「<span className="font-semibold">ファイルに保存</span>」を選択</li>
+              <li>3. 保存場所を選んで<span className="font-semibold">「保存」</span>をタップ</li>
+            </ol>
+          </div>
+        )}
+      </div>
+
+      <button onClick={onPrev}
+        className="w-full py-3.5 bg-gray-100 text-gray-600 rounded-2xl font-medium active:bg-gray-200 shrink-0">
+        ← 戻る
+      </button>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────
+   Main App
+───────────────────────────────────────── */
+function App() {
+  const [step, setStep]           = useState(0);
+  const [transcript, setTranscript] = useState('');
+  const [minutes, setMinutes]     = useState({
+    title:'', date:jpDate(), time:jpTime(), location:'',
+    attendees:'', agenda:'', discussion:'',
+    decisions:'', actionItems:'', nextMeeting:'', note:'',
+  });
+
+  const next = () => setStep(s => Math.min(s+1, STEPS.length-1));
+  const prev = () => setStep(s => Math.max(s-1, 0));
+
+  // Adjust for iOS dynamic viewport
+  useEffect(() => {
+    const setVH = () => {
+      document.documentElement.style.setProperty('--vh', `${window.innerHeight * 0.01}px`);
+    };
+    setVH();
+    window.addEventListener('resize', setVH);
+    return () => window.removeEventListener('resize', setVH);
+  }, []);
+
+  return (
+    <div className="flex flex-col bg-gradient-to-b from-blue-50 to-slate-100"
+      style={{ height: 'calc(var(--vh, 1vh) * 100)' }}>
+
+      {/* ── Header ── */}
+      <div id="app-header" className="bg-white shadow-sm shrink-0 px-4 pt-safe pt-3 pb-3">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <span className="text-2xl">🎙️</span>
+            <h1 className="text-base font-bold text-gray-800">議事録アプリ</h1>
+          </div>
+          <span className="text-xs text-gray-400">{jpDate()}</span>
+        </div>
+        <StepBar step={step} />
+      </div>
+
+      {/* ── Content ── */}
+      <div className="flex-1 overflow-hidden px-4 py-3">
+        <div className="h-full fade-in" key={step}>
+          {step === 0 && <StepRecording transcript={transcript} setTranscript={setTranscript} onNext={next} />}
+          {step === 1 && <StepTranscription transcript={transcript} setTranscript={setTranscript} onPrev={prev} onNext={next} />}
+          {step === 2 && <StepMinutes transcript={transcript} minutes={minutes} setMinutes={setMinutes} onPrev={prev} onNext={next} />}
+          {step === 3 && <StepReview minutes={minutes} setMinutes={setMinutes} onPrev={prev} onNext={next} />}
+          {step === 4 && <StepPDF minutes={minutes} onPrev={prev} />}
+        </div>
+      </div>
+
+      {/* ── Bottom safe area ── */}
+      <div className="pb-safe shrink-0" style={{height:'env(safe-area-inset-bottom,0px)'}} />
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
